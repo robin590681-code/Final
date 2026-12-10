@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台科大智能午餐導航員 | NTUST Smart Lunch Cloud</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <!-- 全域提示 Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- ==================== 1. 角色登入頁面 (嚴格隔離入口) ==================== -->
+  <main id="login-view" class="login-view">
+    <div class="login-hero">
+      <div class="brand-badge">NTUST SMART LUNCH CLOUD</div>
+      <h1 class="login-title">台科大智能午餐導航員</h1>
+      <p class="login-subtitle">
+        解決中午 1 小時急迫痛點 × 月底預算精算 × 假日營業即時掌握
+      </p>
+      <div class="mode-pill-row">
+        <span class="info-pill">📍 第一學餐（9 店）</span>
+        <span class="info-pill">📍 第三學餐（9 店）</span>
+        <span class="info-pill">💰 全面套用校內優惠價</span>
+      </div>
+    </div>
+
+    <div class="login-cards-grid">
+      <!-- 學生端登入卡 -->
+      <section class="auth-card auth-card-student" aria-labelledby="student-login-heading">
+        <div class="auth-card-header">
+          <span class="role-icon" aria-hidden="true">🎓</span>
+          <div>
+            <h2 id="student-login-heading">學生端入口 (Student Portal)</h2>
+            <p class="auth-desc">智慧找餐、轉盤抽籤、收藏店家、追蹤週報表與線上點餐</p>
+          </div>
+        </div>
+
+        <form id="student-login-form" class="auth-form" novalidate>
+          <div class="form-group">
+            <label for="student-id-input">台科大學號</label>
+            <input
+              type="text"
+              id="student-id-input"
+              placeholder="例如：B11404129"
+              autocomplete="off"
+              maxlength="12"
+              required
+            />
+            <small class="form-hint">格式：英文字母（B/M/D/A）開頭＋8 碼數字，登入後僅可使用學生端功能。</small>
+          </div>
+
+          <div id="student-login-error" class="form-error" role="alert"></div>
+
+          <div class="auth-actions">
+            <button type="button" id="fill-student-demo-btn" class="btn btn-outline btn-sm">
+              ⚡ 一鍵填入測試帳密
+            </button>
+            <button type="submit" class="btn btn-primary btn-block">
+              進入學生端導航員
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 店家端登入卡 -->
+      <section class="auth-card auth-card-vendor" aria-labelledby="vendor-login-heading">
+        <div class="auth-card-header">
+          <span class="role-icon" aria-hidden="true">🏪</span>
+          <div>
+            <h2 id="vendor-login-heading">店家端入口 (Vendor Portal)</h2>
+            <p class="auth-desc">控制營業/假日開張狀態、排隊程度、品項售完與回覆評價</p>
+          </div>
+        </div>
+
+        <form id="vendor-login-form" class="auth-form" novalidate>
+          <div class="form-group">
+            <label for="vendor-account-input">店家帳號</label>
+            <input
+              type="text"
+              id="vendor-account-input"
+              placeholder="例如：vendor02（歐趴雞肉）"
+              autocomplete="off"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="vendor-password-input">店家密碼</label>
+            <input
+              type="password"
+              id="vendor-password-input"
+              placeholder="請輸入獨立密碼"
+              autocomplete="off"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="vendor-demo-select">快速選擇演示店家（搭配一鍵填入）</label>
+            <select id="vendor-demo-select"></select>
+          </div>
+
+          <div id="vendor-login-error" class="form-error" role="alert"></div>
+
+          <div class="auth-actions">
+            <button type="button" id="fill-vendor-demo-btn" class="btn btn-outline-orange btn-sm">
+              ⚡ 一鍵填入測試帳密
+            </button>
+            <button type="submit" class="btn btn-accent btn-block">
+              登入自家攤位後台
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <footer class="login-footer">
+      <div class="demo-credentials-box">
+        <details>
+          <summary>📋 查看全體測試帳密對照表（一餐 9 店 + 三餐 9 店）</summary>
+          <div id="credentials-table-container" class="credentials-grid"></div>
+        </details>
+      </div>
+      <button type="button" id="reset-demo-data-btn" class="btn-link">
+        🔄 重置所有即時狀態為初始預設值
+      </button>
+    </footer>
+  </main>
+
+  <!-- ==================== 2. 學生端 (Student Portal) ==================== -->
+  <div id="student-view" class="portal-view hidden">
+    <!-- 頂部導覽列 -->
+    <header class="portal-header portal-header-student">
+      <div class="header-inner">
+        <div class="header-brand">
+          <span class="header-logo">🍱</span>
+          <div>
+            <div class="header-title">台科大智能午餐導航員</div>
+            <div class="header-subtitle">
+              學生端 ｜ 學號：<strong id="student-badge-id">B11404129</strong>（已套用校內優惠價）
+            </div>
+          </div>
+        </div>
+        <div class="header-controls">
+          <button type="button" id="student-daymode-toggle" class="daymode-chip" title="切換平日／假日檢視情境">
+            📅 <span id="student-daymode-label">平日午餐模式</span>
+          </button>
+          <button type="button" id="student-logout-btn" class="btn btn-logout">
+            登出
+          </button>
+        </div>
+      </div>
+
+      <!-- 四大子分頁切換 -->
+      <nav class="subnav-tabs" aria-label="學生端功能分頁">
+        <button type="button" class="subnav-tab active" data-tab="finder">
+          🔍 智慧找餐
+        </button>
+        <button type="button" class="subnav-tab" data-tab="wheel">
+          🎡 選擇障礙轉盤
+        </button>
+        <button type="button" class="subnav-tab" data-tab="favorites">
+          ❤️ 我的最愛 <span id="fav-count-pill" class="count-pill">0</span>
+        </button>
+        <button type="button" class="subnav-tab" data-tab="report">
+          📊 我的週報表
+        </button>
+      </nav>
+    </header>
+
+    <div class="portal-container">
+      <!-- 常駐上方 1：一餐 / 三餐即時擁擠度紅綠燈總覽 -->
+      <section class="overview-strip" aria-label="學餐即時擁擠度總覽">
+        <div class="cafeteria-status-card" id="cafeteria-card-1">
+          <div class="cafeteria-card-top">
+            <div>
+              <span class="cafeteria-name">🏛️ 第一學生餐廳</span>
+              <span class="cafeteria-meta" id="cafe1-open-count">營業中 0 / 9 間</span>
+            </div>
+            <span class="traffic-badge traffic-green" id="cafe1-crowd-badge">🟢 順暢</span>
+          </div>
+          <div class="cafeteria-holiday-note" id="cafe1-holiday-note"></div>
+        </div>
+
+        <div class="cafeteria-status-card" id="cafeteria-card-3">
+          <div class="cafeteria-card-top">
+            <div>
+              <span class="cafeteria-name">🏛️ 第三學生餐廳</span>
+              <span class="cafeteria-meta" id="cafe3-open-count">營業中 0 / 9 間</span>
+            </div>
+            <span class="traffic-badge traffic-yellow" id="cafe3-crowd-badge">🟡 適中</span>
+          </div>
+          <div class="cafeteria-holiday-note" id="cafe3-holiday-note"></div>
+        </div>
+      </section>
+
+      <!-- 常駐上方 2：即時警示橫幅（提早休息／餐點售完） -->
+      <section id="live-alerts-banner" class="live-alerts-banner hidden" aria-live="polite"></section>
+
+      <!-- 常駐上方 3：今日午餐預算與營養累計條 -->
+      <section class="today-tracker-bar" aria-label="今日午餐預算與營養累計">
+        <div class="tracker-header">
+          <div class="tracker-title">
+            🧾 今日線上點餐與營養累計
+            <span id="today-order-count-badge" class="tracker-count">0 份</span>
+          </div>
+          <div class="tracker-stats">
+            <span>花費：<strong id="today-spend">$0</strong></span>
+            <span>熱量：<strong id="today-kcal">0 kcal</strong></span>
+            <span>蛋白質：<strong id="today-protein">0 g</strong></span>
+          </div>
+        </div>
+        <div class="tracker-progress-wrap">
+          <div class="tracker-progress-track">
+            <div id="today-budget-fill" class="tracker-progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="today-budget-label" class="tracker-progress-label">今日預算參考 $150（剩餘 $150）</span>
+        </div>
+        <div id="today-orders-chips" class="today-orders-chips"></div>
+      </section>
+
+      <!-- ====== 分頁一：🔍 智慧找餐 ====== -->
+      <section id="tab-finder" class="tab-panel active">
+        <div class="filter-panel card">
+          <div class="filter-header-row">
+            <h2>🔍 自由條件篩選器</h2>
+            <div class="filter-header-actions">
+              <button type="button" id="reset-filters-btn" class="btn btn-ghost btn-sm">清除條件</button>
+              <button type="button" id="send-to-wheel-btn" class="btn btn-accent btn-sm">
+                🎡 將符合條件放入轉盤 (<span id="filtered-wheel-count">0</span>)
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-grid">
+            <!-- 學餐地點 -->
+            <div class="filter-block">
+              <label class="filter-label">學餐地點</label>
+              <div class="chip-group" id="filter-cafeteria-group">
+                <button type="button" class="filter-chip active" data-cafeteria="all">全部學餐</button>
+                <button type="button" class="filter-chip" data-cafeteria="第一學餐">第一學生餐廳</button>
+                <button type="button" class="filter-chip" data-cafeteria="第三學餐">第三學生餐廳</button>
+              </div>
+            </div>
+
+            <!-- 搜尋關鍵字 -->
+            <div class="filter-block">
+              <label class="filter-label" for="filter-search-input">搜尋店名或餐點</label>
+              <input
+                type="search"
+                id="filter-search-input"
+                placeholder="例如：雞胸、拉麵、蔥抓餅、素食..."
+              />
+            </div>
+
+            <!-- 預算上限（滑桿 + 數字輸入 + 快捷） -->
+            <div class="filter-block filter-block-budget">
+              <div class="budget-top-row">
+                <label class="filter-label" for="filter-budget-number">最高預算上限（校內價）</label>
+                <div class="budget-quick-btns">
+                  <button type="button" class="mini-pill-btn" data-budget="80">$80 省錢</button>
+                  <button type="button" class="mini-pill-btn" data-budget="100">$100 經典</button>
+                  <button type="button" class="mini-pill-btn" data-budget="300">不限</button>
+                </div>
+              </div>
+              <div class="budget-inputs-row">
+                <input type="range" id="filter-budget-range" min="30" max="300" step="5" value="300" />
+                <div class="budget-number-wrap">
+                  <span>$</span>
+                  <input type="number" id="filter-budget-number" min="30" max="300" step="5" value="300" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 快捷勾選 -->
+            <div class="filter-block">
+              <label class="filter-label">即時狀態與飲食篩選</label>
+              <div class="checkbox-row">
+                <label class="toggle-check">
+                  <input type="checkbox" id="filter-open-only" />
+                  <span>只看目前營業中</span>
+                </label>
+                <label class="toggle-check">
+                  <input type="checkbox" id="filter-low-crowd" />
+                  <span>排隊少 / 免排隊</span>
+                </label>
+                <label class="toggle-check">
+                  <input type="checkbox" id="filter-veg-only" />
+                  <span>🌿 素食 / 可素</span>
+                </label>
+                <label class="toggle-check">
+                  <input type="checkbox" id="filter-halal-only" />
+                  <span>☪️ 清真友善</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 動態餐點類別標籤 -->
+          <div class="category-bar">
+            <span class="filter-label">餐點類別：</span>
+            <div id="filter-category-chips" class="chip-group chip-group-scroll"></div>
+          </div>
+        </div>
+
+        <!-- 結果工具列 -->
+        <div class="results-toolbar">
+          <div class="results-summary">
+            找到 <strong id="results-count">0</strong> 項符合條件的餐點
+            <span id="results-store-note" class="muted-text"></span>
+          </div>
+          <div class="results-sort">
+            <label for="sort-select">排序：</label>
+            <select id="sort-select">
+              <option value="recommended">綜合推薦（營業優先）</option>
+              <option value="price-asc">價格：低 → 高</option>
+              <option value="price-desc">價格：高 → 低</option>
+              <option value="protein-desc">蛋白質：高 → 低</option>
+              <option value="wait-asc">預計取餐時間：最快優先</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 餐點結果卡片清單 -->
+        <div id="meals-grid" class="meals-grid"></div>
+        <div id="meals-pagination" class="pagination-bar"></div>
+      </section>
+
+      <!-- ====== 分頁二：🎡 選擇障礙轉盤 ====== -->
+      <section id="tab-wheel" class="tab-panel">
+        <div class="wheel-layout">
+          <div class="card wheel-stage-card">
+            <div class="wheel-header">
+              <div>
+                <h2>🎡 選擇障礙轉盤</h2>
+                <p id="wheel-source-desc" class="muted-text">
+                  已同步目前篩選條件的餐點，幫你一秒決定今天午餐！
+                </p>
+              </div>
+              <div class="wheel-header-actions">
+                <button type="button" id="wheel-sync-filter-btn" class="btn btn-outline btn-sm">
+                  🔄 同步智慧找餐條件
+                </button>
+                <button type="button" id="wheel-resample-btn" class="btn btn-ghost btn-sm">
+                  🎲 換一批候選（上限12項）
+                </button>
+              </div>
+            </div>
+
+            <div class="wheel-canvas-wrapper">
+              <div class="wheel-pointer" aria-hidden="true">▼</div>
+              <canvas id="wheel-canvas" width="420" height="420"></canvas>
+              <button type="button" id="spin-wheel-btn" class="wheel-center-btn">
+                開始<br />旋轉
+              </button>
+            </div>
+
+            <!-- 轉盤抽中結果展示區 -->
+            <div id="wheel-result-box" class="wheel-result-box hidden"></div>
+          </div>
+
+          <aside class="card wheel-candidates-card">
+            <div class="candidates-header">
+              <h3>📋 轉盤候選清單 (<span id="wheel-slice-count">0</span> / <span id="wheel-pool-total">0</span>)</h3>
+              <p class="muted-text">從篩選結果放入轉盤；若超過 12 項，將隨機抽出 12 項上盤，亦可點擊「換一批候選」。</p>
+            </div>
+            <ul id="wheel-candidates-list" class="candidates-list"></ul>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ====== 分頁三：❤️ 我的最愛（店家收藏） ====== -->
+      <section id="tab-favorites" class="tab-panel">
+        <div class="section-intro-bar card">
+          <div>
+            <h2>❤️ 我的最愛店家</h2>
+            <p class="muted-text">點擊愛心即可收藏常用愛店，即時掌握該店營業與排隊狀況，並快速進入點餐。</p>
+          </div>
+          <span class="fav-summary-badge" id="fav-summary-badge">已收藏 0 間店家</span>
+        </div>
+
+        <div id="favorites-stores-grid" class="favorites-grid"></div>
+      </section>
+
+      <!-- ====== 分頁四：📊 我的週報表 ====== -->
+      <section id="tab-report" class="tab-panel">
+        <div class="report-kpis">
+          <div class="kpi-card">
+            <span class="kpi-label">本週午餐總花費</span>
+            <strong class="kpi-value text-blue" id="report-total-spend">$0</strong>
+            <span class="kpi-sub" id="report-avg-spend">平均每餐 $0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">本週累計點餐</span>
+            <strong class="kpi-value text-orange" id="report-total-orders">0 份</strong>
+            <span class="kpi-sub" id="report-today-orders">含今日 0 份</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">本週累計熱量</span>
+            <strong class="kpi-value" id="report-total-kcal">0 kcal</strong>
+            <span class="kpi-sub" id="report-avg-kcal">平均每餐 0 kcal</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">本週累計蛋白質</span>
+            <strong class="kpi-value text-green" id="report-total-protein">0 g</strong>
+            <span class="kpi-sub" id="report-avg-protein">平均每餐 0 g</span>
+          </div>
+        </div>
+
+        <div class="report-main-grid">
+          <!-- 左：個人每日消費與熱量趨勢 -->
+          <section class="card report-card">
+            <h3>📅 本週每日午餐花費趨勢</h3>
+            <div id="weekly-daily-chart" class="daily-bar-chart"></div>
+            <h4 class="sub-heading">🧾 最近點餐紀錄</h4>
+            <div id="recent-orders-list" class="recent-orders-list"></div>
+          </section>
+
+          <!-- 右：全校店家銷量排行（學生看得到店家賣了幾份） -->
+          <section class="card report-card">
+            <div class="report-card-head">
+              <div>
+                <h3>🏆 學餐店家銷量排行（本週累計賣出份數）</h3>
+                <p class="muted-text">與「模擬線上點餐 (+1)」即時同步，掌握校園人氣攤位！</p>
+              </div>
+              <select id="report-cafe-filter" class="compact-select">
+                <option value="all">全部學餐</option>
+                <option value="第一學餐">第一學餐</option>
+                <option value="第三學餐">第三學餐</option>
+              </select>
+            </div>
+            <div id="vendor-sales-leaderboard" class="sales-leaderboard"></div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ==================== 3. 店家端 (Vendor Portal) ==================== -->
+  <div id="vendor-view" class="portal-view hidden">
+    <header class="portal-header portal-header-vendor">
+      <div class="header-inner">
+        <div class="header-brand">
+          <span class="header-logo">🏪</span>
+          <div>
+            <div class="header-title">
+              店家管理後台 ｜ <span id="vendor-header-store-name">第一學餐_店家</span>
+            </div>
+            <div class="header-subtitle">
+              帳號：<strong id="vendor-header-account">vendor01</strong> ｜ 變動將即時同步至所有學生端畫面
+            </div>
+          </div>
+        </div>
+        <div class="header-controls">
+          <button type="button" id="vendor-logout-btn" class="btn btn-logout">
+            登出
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="portal-container">
+      <!-- 店家核心 KPI -->
+      <section class="vendor-kpis">
+        <div class="kpi-card">
+          <span class="kpi-label">本店目前營業狀態</span>
+          <strong class="kpi-value" id="vendor-kpi-status">營業中</strong>
+          <span class="kpi-sub" id="vendor-kpi-holiday">假日未特別開啟</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">線上製作中訂單</span>
+          <strong class="kpi-value text-orange" id="vendor-kpi-active">0 單</strong>
+          <span class="kpi-sub" id="vendor-kpi-wait">預估等待 0 分鐘</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">本週累計銷量</span>
+          <strong class="kpi-value text-blue" id="vendor-kpi-sales">0 份</strong>
+          <span class="kpi-sub">即時同步至學生週報表</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">學生評價星等</span>
+          <strong class="kpi-value text-green" id="vendor-kpi-rating">★ 0.0</strong>
+          <span class="kpi-sub" id="vendor-kpi-review-count">共 0 則評價</span>
+        </div>
+      </section>
+
+      <div class="vendor-main-grid">
+        <!-- 左欄：營業/假日開關 + 排隊控制 + 線上點餐佇列 -->
+        <div class="vendor-col">
+          <section class="card vendor-panel">
+            <h3>🚦 營業狀態與假日手動開關</h3>
+            <p class="muted-text">切換「提早休息」時，學生端頂部將自動彈出警示橫幅；假日有開時請開啟「假日手動營業中」。</p>
+
+            <div class="vendor-status-buttons" id="vendor-status-buttons">
+              <button type="button" class="status-choice-btn" data-status="open">🟢 營業中</button>
+              <button type="button" class="status-choice-btn" data-status="early_close">🟡 提早休息</button>
+              <button type="button" class="status-choice-btn" data-status="closed">⚫ 休息中</button>
+            </div>
+
+            <div class="holiday-toggle-box">
+              <div>
+                <strong>📅 假日手動開張開關</strong>
+                <p class="muted-text">假日有時開有時沒開，手動打開後學生端假日模式會顯示「✨ 假日營業中」。</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="vendor-holiday-toggle" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <h4 class="sub-heading">👥 現場排隊狀況更新</h4>
+            <div class="vendor-crowd-buttons" id="vendor-crowd-buttons">
+              <button type="button" class="crowd-choice-btn" data-crowd="smooth">🟢 順暢（免排隊）</button>
+              <button type="button" class="crowd-choice-btn" data-crowd="moderate">🟡 略微排隊</button>
+              <button type="button" class="crowd-choice-btn" data-crowd="crowded">🔴 大排長龍</button>
+            </div>
+          </section>
+
+          <section class="card vendor-panel">
+            <div class="panel-head-row">
+              <h3>🧾 線上點餐即時佇列</h3>
+              <button type="button" id="vendor-complete-all-btn" class="btn btn-outline btn-sm">
+                ✅ 全部出餐完成
+              </button>
+            </div>
+            <div id="vendor-orders-queue" class="vendor-orders-queue"></div>
+          </section>
+        </div>
+
+        <!-- 右欄：餐點庫存管理（有沒有這項產品） + 學生評價回覆 -->
+        <div class="vendor-col">
+          <section class="card vendor-panel">
+            <div class="panel-head-row">
+              <div>
+                <h3>🍽️ 餐點供應狀態管理（今日售完開關）</h3>
+                <p class="muted-text">標記「今日售完」將立即禁用學生點餐按鈕，並於學生端頂部跳出警示。</p>
+              </div>
+              <button type="button" id="vendor-add-dish-toggle" class="btn btn-primary btn-sm">
+                ＋ 新增品項
+              </button>
+            </div>
+
+            <!-- 新增臨時餐點表單 -->
+            <form id="vendor-add-dish-form" class="add-dish-form hidden">
+              <div class="add-dish-grid">
+                <input type="text" id="new-dish-name" placeholder="餐點名稱（如：招牌特餐）" required />
+                <select id="new-dish-category">
+                  <option value="飯類">飯類</option>
+                  <option value="麵食">麵食</option>
+                  <option value="健康餐盒">健康餐盒</option>
+                  <option value="鍋物/麻辣燙">鍋物/麻辣燙</option>
+                  <option value="包子/點心">包子/點心</option>
+                  <option value="水餃/點心">水餃/點心</option>
+                  <option value="湯品">湯品</option>
+                  <option value="飲品">飲品</option>
+                  <option value="小菜/加購">小菜/加購</option>
+                </select>
+                <input type="number" id="new-dish-price" placeholder="校內價 $" min="10" max="300" required />
+                <input type="number" id="new-dish-kcal" placeholder="熱量 kcal" min="0" max="2000" required />
+                <input type="number" id="new-dish-protein" placeholder="蛋白質 g" min="0" max="150" required />
+              </div>
+              <div class="add-dish-actions">
+                <button type="button" id="vendor-cancel-add-btn" class="btn btn-ghost btn-sm">取消</button>
+                <button type="submit" class="btn btn-accent btn-sm">確認上架</button>
+              </div>
+            </form>
+
+            <div class="vendor-menu-search">
+              <input type="search" id="vendor-menu-search-input" placeholder="搜尋本店品項..." />
+            </div>
+            <div id="vendor-menu-list" class="vendor-menu-list"></div>
+          </section>
+
+          <section class="card vendor-panel">
+            <h3>💬 學生評價與官方回覆</h3>
+            <div id="vendor-reviews-list" class="vendor-reviews-list"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 4. 餐點/店家評價彈窗 ==================== -->
+  <div id="review-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="review-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="review-modal-title">店家評價與官方回覆</h3>
+          <p id="review-modal-subtitle" class="muted-text"></p>
+        </div>
+        <button type="button" id="close-review-modal-btn" class="modal-close-btn" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="student-review-form" class="review-submit-box">
+          <div class="star-picker-row">
+            <span>你的評分：</span>
+            <div id="star-picker" class="star-picker" role="radiogroup" aria-label="評分星等">
+              <button type="button" class="star-btn active" data-star="5">★</button>
+              <button type="button" class="star-btn active" data-star="4">★</button>
+              <button type="button" class="star-btn active" data-star="3">★</button>
+              <button type="button" class="star-btn active" data-star="2">★</button>
+              <button type="button" class="star-btn active" data-star="1">★</button>
+            </div>
+            <strong id="selected-star-text">5 顆星</strong>
+          </div>
+          <textarea
+            id="review-comment-input"
+            rows="2"
+            placeholder="分享餐點口味、出餐速度或排隊實況給同學參考..."
+            required
+          ></textarea>
+          <button type="submit" class="btn btn-primary btn-sm">送出評價</button>
+        </form>
+
+        <div id="modal-reviews-list" class="modal-reviews-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
