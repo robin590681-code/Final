@@ -17,6 +17,20 @@
     closed: { label: "休息中", badge: "⚫ 休息中", cls: "traffic-gray" }
   };
 
+  const ORDER_STEPS = [
+    { key: "received", label: "已送出訂單" },
+    { key: "preparing", label: "餐點製作中" },
+    { key: "ready", label: "可取餐" },
+    { key: "picked_up", label: "已取餐" }
+  ];
+
+  const ORDER_STATUS_META = {
+    received: { label: "已接單排隊中", badge: "📝 已接單排隊中", stepIndex: 0 },
+    preparing: { label: "餐點製作中", badge: "🍳 餐點製作中", stepIndex: 1 },
+    ready: { label: "可取餐", badge: "🔔 可取餐囉", stepIndex: 2 },
+    picked_up: { label: "已取餐完成", badge: "✅ 已取餐", stepIndex: 3 }
+  };
+
   const WHEEL_COLORS = [
     "#1E40AF",
     "#F97316",
@@ -106,17 +120,9 @@
     }
   }
 
-  async function fetchAndRenderState() {
-    const qs = session?.role === "student" && session.studentId
-      ? `?student_id=${encodeURIComponent(session.studentId)}`
-      : "";
-    const data = await apiRequest(`/api/state${qs}`);
-    applyServerState(data);
-    renderViewRouter();
-  }
-
-  function applyServerState(serverState) {
+  function applyServerState(serverState, detectProgressChanges = false) {
     if (!serverState) return;
+    const prevStatuses = ui.lastOrderStatuses || {};
     state = {
       dayMode: serverState.dayMode || "weekday",
       stores: serverState.stores || [],
@@ -129,6 +135,34 @@
         weeklyHistory: []
       }
     };
+
+    if (session?.role === "student" && serverState.studentProfile) {
+      const nextMap = {};
+      (serverState.studentProfile.todayOrders || []).forEach((o) => {
+        if (!o.id) return;
+        const status = o.status || (o.completed ? "ready" : "received");
+        nextMap[o.id] = status;
+        if (detectProgressChanges && prevStatuses[o.id] && prevStatuses[o.id] !== status) {
+          if (status === "preparing") {
+            showToast(`🍳【${o.storeName} - ${o.dishName}】店家已開始製作！`, "info");
+          } else if (status === "ready") {
+            showToast(`🔔【${o.storeName} - ${o.dishName}】已完成製作，可以取餐囉！`, "success");
+          }
+        }
+      });
+      ui.lastOrderStatuses = nextMap;
+    } else if (!session) {
+      ui.lastOrderStatuses = {};
+    }
+  }
+
+  async function fetchAndRenderState(detectProgressChanges = false) {
+    const qs = session?.role === "student" && session.studentId
+      ? `?student_id=${encodeURIComponent(session.studentId)}`
+      : "";
+    const data = await apiRequest(`/api/state${qs}`);
+    applyServerState(data, detectProgressChanges);
+    renderViewRouter();
   }
 
   // 學生端 UI 暫存狀態
@@ -152,7 +186,12 @@
     reportCafeFilter: "all",
     vendorMenuSearch: "",
     reviewModalStoreId: null,
-    selectedStars: 5
+    selectedStars: 5,
+    lastOrderStatuses: {},
+    confirmOrderDishId: null,
+    isSubmittingOrder: false,
+    openStoresExpanded: true,
+    showClosedStoresInPanel: true
   };
 
   function getStudentProfile() {
@@ -196,6 +235,49 @@
     if (list.length === 0) return { avg: 0, count: 0 };
     const sum = list.reduce((acc, r) => acc + Number(r.stars || 0), 0);
     return { avg: (sum / list.length).toFixed(1), count: list.length };
+  }
+
+  function getMealPeriodLabel(now = new Date()) {
+    const mins = now.getHours() * 60 + now.getMinutes();
+    if (mins < 10 * 60 + 30) return "早餐時段";
+    if (mins < 14 * 60 + 30) return "午餐時段";
+    if (mins < 17 * 60) return "下午時段";
+    if (mins < 20 * 60 + 30) return "晚餐時段";
+    return "宵夜／非正餐時段";
+  }
+
+  function parseHmMinutes(hm) {
+    const [h, m] = hm.split(":").map(Number);
+    return h * 60 + m;
+  }
+
+  function getStoreScheduleInfo(store, now = new Date()) {
+    const note = String(store?.hoursNote || "");
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const rangeMatch = note.match(/(\d{1,2}:\d{2})\s*[–\-~]\s*(\d{1,2}:\d{2})/);
+
+    if (rangeMatch) {
+      const start = parseHmMinutes(rangeMatch[1]);
+      const end = parseHmMinutes(rangeMatch[2]);
+      return {
+        rangeText: `${rangeMatch[1]}–${rangeMatch[2]}`,
+        inSchedule: mins >= start && mins <= end
+      };
+    }
+
+    if (note.includes("午晚餐")) {
+      const inLunch = mins >= 11 * 60 && mins <= 14 * 60 + 30;
+      const inDinner = mins >= 17 * 60 && mins <= 20 * 60;
+      return {
+        rangeText: "午晚餐 11:00–14:30 / 17:00–20:00",
+        inSchedule: inLunch || inDinner
+      };
+    }
+
+    return {
+      rangeText: note || "依店家公告",
+      inSchedule: true
+    };
   }
 
   // ==================== 登入 / 登出與角色隔離 ====================
@@ -322,6 +404,7 @@
     });
 
     document.getElementById("student-logout-btn").addEventListener("click", () => {
+      ui.lastOrderStatuses = {};
       saveSession(null);
       renderViewRouter();
       showToast("已登出學生端帳號");
@@ -335,6 +418,7 @@
 
     document.getElementById("reset-demo-data-btn").addEventListener("click", async () => {
       try {
+        ui.lastOrderStatuses = {};
         const res = await apiRequest("/api/reset", { method: "POST" });
         applyServerState(res.state);
         renderLoginCredentialsHelper();
@@ -423,6 +507,83 @@
     });
   }
 
+  function renderOpenStoresPanel() {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const periodLabel = getMealPeriodLabel(now);
+    const openStoresAll = state.stores.filter((s) => isStoreEffectivelyOpen(s));
+
+    const periodBadge = document.getElementById("current-period-badge");
+    const totalBadge = document.getElementById("open-stores-total-badge");
+    const bodyEl = document.getElementById("open-stores-body");
+    const collapseBtn = document.getElementById("toggle-open-stores-collapse");
+    if (!periodBadge || !totalBadge || !bodyEl || !collapseBtn) return;
+
+    periodBadge.textContent = `現在 ${hhmm}（${periodLabel}）`;
+    totalBadge.textContent = `營業中 ${openStoresAll.length} / ${state.stores.length} 間`;
+
+    collapseBtn.textContent = ui.openStoresExpanded ? "收合" : "展開";
+    bodyEl.classList.toggle("hidden", !ui.openStoresExpanded);
+    if (!ui.openStoresExpanded) return;
+
+    const cafes = ["第一學餐", "第三學餐"];
+    bodyEl.innerHTML = cafes
+      .map((cafeName) => {
+        const storesInCafe = state.stores.filter((s) => s.cafeteria === cafeName);
+        const openCount = storesInCafe.filter((s) => isStoreEffectivelyOpen(s)).length;
+        const visibleStores = storesInCafe.filter((s) => ui.showClosedStoresInPanel || isStoreEffectivelyOpen(s));
+
+        const chipsHtml = visibleStores.length === 0
+          ? `<span class="muted-text">此學餐目前沒有顯示中的營業店家</span>`
+          : visibleStores
+              .map((store) => {
+                const openNow = isStoreEffectivelyOpen(store);
+                const statusInfo = getStoreStatusBadge(store);
+                const schedule = getStoreScheduleInfo(store, now);
+                const waitMin = calcWaitMinutes(store);
+
+                let chipCls = "is-closed";
+                let icon = "⚫";
+                if (openNow) {
+                  chipCls = schedule.inSchedule ? "is-open" : "is-open is-offhours";
+                  icon = "🟢";
+                } else if (store.status === "early_close") {
+                  chipCls = "is-early-close";
+                  icon = "🟡";
+                }
+
+                const metaText = openNow
+                  ? `約${waitMin}分 · ${schedule.rangeText}`
+                  : `${statusInfo.label} · ${schedule.rangeText}`;
+
+                return `
+                  <button
+                    type="button"
+                    class="store-status-chip ${chipCls}"
+                    data-action="jump-store"
+                    data-store-name="${escapeHtml(store.name)}"
+                    title="${escapeHtml(store.hoursNote || "")}（點擊篩選本店菜單）"
+                  >
+                    <span>${icon}</span>
+                    <strong>${escapeHtml(store.name)}</strong>
+                    <span class="store-chip-meta">${escapeHtml(metaText)}</span>
+                    ${openNow && !schedule.inSchedule ? '<span class="store-chip-tag">非表定時段</span>' : ""}
+                  </button>`;
+              })
+              .join("");
+
+        return `
+          <div class="open-stores-col">
+            <div class="open-stores-col-head">
+              <span>🏛️ ${escapeHtml(cafeName)}</span>
+              <span class="muted-text">營業中 ${openCount} / ${storesInCafe.length} 間</span>
+            </div>
+            <div class="open-stores-chips">${chipsHtml}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
   function renderLiveAlerts() {
     const banner = document.getElementById("live-alerts-banner");
     const alerts = [];
@@ -478,12 +639,101 @@
         ? `今日預算參考 $${DAILY_BUDGET_REF}（剩餘 $${remain}）`
         : `已超出今日預算參考 $${Math.abs(remain)}`;
 
+    const normalizedOrders = todayOrders.map((o) => ({
+      ...o,
+      status: o.status || (o.completed ? "ready" : "received")
+    }));
+    const inProgressOrders = normalizedOrders
+      .filter((o) => o.status !== "picked_up")
+      .slice()
+      .reverse();
+    const pickedUpOrders = normalizedOrders.filter((o) => o.status === "picked_up");
+
+    const pill = document.getElementById("student-progress-pill");
+    const pillText = document.getElementById("student-progress-pill-text");
+    if (pill && pillText) {
+      if (inProgressOrders.length > 0) {
+        const readyCount = inProgressOrders.filter((o) => o.status === "ready").length;
+        pill.classList.remove("hidden");
+        pill.classList.toggle("is-ready", readyCount > 0);
+        pillText.textContent = readyCount > 0
+          ? `可取餐 (${readyCount})`
+          : `餐點進度 (${inProgressOrders.length})`;
+      } else {
+        pill.classList.add("hidden");
+        pill.classList.remove("is-ready");
+      }
+    }
+
+    const progressEl = document.getElementById("today-orders-progress");
+    if (progressEl) {
+      if (todayOrders.length === 0) {
+        progressEl.innerHTML = `<div class="order-progress-empty">尚未線上點餐，點擊下方任一餐點的「🛒 模擬線上點餐 (+1)」即可在此即時追蹤製作與取餐進度！</div>`;
+      } else if (inProgressOrders.length === 0) {
+        progressEl.innerHTML = `<div class="order-progress-empty">✅ 今日線上點餐已全數取餐完成！</div>`;
+      } else {
+        const statusPriority = { ready: 0, preparing: 1, received: 2 };
+        const sortedActive = [...inProgressOrders].sort(
+          (a, b) => (statusPriority[a.status] ?? 9) - (statusPriority[b.status] ?? 9)
+        );
+        progressEl.innerHTML = sortedActive
+          .map((o) => {
+            const meta = ORDER_STATUS_META[o.status] || ORDER_STATUS_META.received;
+            const currentIdx = meta.stepIndex;
+            const statusTime = o.statusTime || o.time;
+
+            let footerText = "";
+            let actionHtml = "";
+            if (o.status === "received") {
+              const ahead = Number(o.queueAhead || 0);
+              const wait = Number(o.estimatedWaitMinutes || 0);
+              footerText = `前方還有 <strong>${ahead} 單</strong> ｜ 預估約 <strong>${wait} 分鐘</strong> 後可取餐`;
+            } else if (o.status === "preparing") {
+              const wait = Number(o.estimatedWaitMinutes || 1);
+              footerText = `店家於 ${escapeHtml(statusTime)} 開始製作 ｜ 預估約 <strong>${wait} 分鐘</strong> 後可取餐`;
+            } else if (o.status === "ready") {
+              footerText = `已於 ${escapeHtml(statusTime)} 備妥，請至「<strong>${escapeHtml(o.storeName)}</strong>」取餐`;
+              if (o.id) {
+                actionHtml = `<button type="button" class="btn btn-pickup btn-sm" data-action="pickup-order" data-order-id="${escapeHtml(o.id)}">🎉 我已取餐</button>`;
+              }
+            }
+
+            const stepperHtml = ORDER_STEPS.map((step, idx) => {
+              const stepCls = idx < currentIdx ? "is-done" : idx === currentIdx ? "is-current" : "";
+              const icon = idx < currentIdx ? "✓" : String(idx + 1);
+              return `
+                <div class="order-step ${stepCls}">
+                  <span class="order-step-dot">${icon}</span>
+                  <span class="order-step-label">${escapeHtml(step.label)}</span>
+                </div>`;
+            }).join("");
+
+            return `
+            <div class="order-progress-card status-${escapeHtml(o.status)}">
+              <div class="order-progress-card-top">
+                <div>
+                  <div class="order-progress-dish">${escapeHtml(o.storeName)} - ${escapeHtml(o.dishName)}</div>
+                  <div class="order-progress-meta">校內價 $${o.price} ｜ ${escapeHtml(o.time)} 下單</div>
+                </div>
+                <span class="order-status-badge is-${escapeHtml(o.status)}">${meta.badge}</span>
+              </div>
+              <div class="order-stepper" aria-label="餐點製作進度">${stepperHtml}</div>
+              <div class="order-progress-footer">
+                <span>${footerText}</span>
+                ${actionHtml}
+              </div>
+            </div>`;
+          })
+          .join("");
+      }
+    }
+
     const chips = document.getElementById("today-orders-chips");
-    chips.innerHTML = todayOrders
+    chips.innerHTML = pickedUpOrders
       .slice(-6)
       .map(
         (o) =>
-          `<span class="today-order-chip">✅ ${escapeHtml(o.storeName)} - ${escapeHtml(o.dishName)} ($${o.price} · ${o.time})</span>`
+          `<span class="today-order-chip">✅ ${escapeHtml(o.storeName)} - ${escapeHtml(o.dishName)} ($${o.price} · 已於 ${escapeHtml(o.statusTime || o.time)} 取餐)</span>`
       )
       .join("");
   }
@@ -515,11 +765,7 @@
     document.getElementById("results-count").textContent = total;
     document.getElementById("filtered-wheel-count").textContent = total;
 
-    const missingStoreNotice =
-      ui.cafeteria === "第三學餐" || ui.cafeteria === "all"
-        ? "（註：第三學餐_旺角一號 菜單待補拍中）"
-        : "";
-    document.getElementById("results-store-note").textContent = missingStoreNotice;
+    document.getElementById("results-store-note").textContent = "";
 
     const grid = document.getElementById("meals-grid");
     if (total === 0) {
@@ -543,6 +789,7 @@
         const statusInfo = getStoreStatusBadge(store);
         const crowdInfo = CROWD_META[store.crowd] || CROWD_META.smooth;
         const waitMin = calcWaitMinutes(store);
+        const schedule = getStoreScheduleInfo(store);
         const rating = getStoreRatingStats(store.id);
         const disabled = !openNow || dish.soldOut;
 
@@ -580,6 +827,9 @@
             <div>👥 現場排隊：<strong class="${crowdInfo.cls}" style="padding:1px 6px;border-radius:6px;">${crowdInfo.label}</strong></div>
             <div class="meal-wait-estimate">
               ⏱️ ${openNow ? `預計約 ${waitMin} 分鐘後可取餐` : "目前非營業時段，暫停取餐"}
+              <div style="margin-top:3px;font-size:0.76rem;color:${openNow && !schedule.inSchedule ? "#b45309" : "#64748b"};font-weight:600;">
+                🕒 營業時段：${escapeHtml(schedule.rangeText)}${openNow && !schedule.inSchedule ? "（目前非表定時段）" : ""}
+              </div>
             </div>
           </div>
 
@@ -622,10 +872,95 @@
   }
 
   // ==================== 線上點餐與收藏邏輯 ====================
-  async function placeOnlineOrder(dishId) {
+  function openOrderConfirmModal(dishId) {
     if (!session || session.role !== "student") return;
     const dish = state.dishes.find((d) => d.id === dishId);
     if (!dish) return;
+    const store = getStoreById(dish.storeId);
+    if (!store) return;
+
+    if (!isStoreEffectivelyOpen(store) || dish.soldOut) {
+      showToast("該餐點目前休息中或已售完，無法點餐！", "warning");
+      return;
+    }
+
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const schedule = getStoreScheduleInfo(store, now);
+    const statusInfo = getStoreStatusBadge(store);
+    const crowdInfo = CROWD_META[store.crowd] || CROWD_META.smooth;
+    const waitMin = calcWaitMinutes(store);
+    const profile = getStudentProfile();
+    const todaySpend = (profile.todayOrders || []).reduce((s, o) => s + o.price, 0);
+
+    ui.confirmOrderDishId = dish.id;
+    ui.isSubmittingOrder = false;
+
+    const bodyEl = document.getElementById("order-confirm-body");
+    bodyEl.innerHTML = `
+      <div class="confirm-store-line">
+        <strong>🏪 ${escapeHtml(store.displayName)}</strong>
+        <span>
+          <span class="traffic-badge ${statusInfo.cls}" style="padding:2px 8px;font-size:0.74rem;">${statusInfo.badge}</span>
+          <span class="traffic-badge ${crowdInfo.cls}" style="padding:2px 8px;font-size:0.74rem;">${crowdInfo.badge}</span>
+        </span>
+      </div>
+      <h4 class="confirm-dish-title">${escapeHtml(dish.name)}</h4>
+      <div class="meal-badges-row">
+        <span class="tag-badge tag-category">${escapeHtml(dish.category)}</span>
+        ${dish.vegetarian ? '<span class="tag-badge tag-veg">🌿 素食/可素</span>' : ""}
+        ${dish.muslimFriendly ? '<span class="tag-badge tag-halal">☪️ 清真友善</span>' : ""}
+      </div>
+      <div class="confirm-meta-grid">
+        <div>💰 價格：<strong class="text-orange">$${dish.price}</strong>（校內價）</div>
+        <div>⏱️ 預估等待：<strong>約 ${waitMin} 分鐘</strong></div>
+        <div>🔥 熱量營養：<strong>${dish.kcal} kcal · ${dish.protein}g 蛋白</strong></div>
+        <div>📦 製作佇列：<strong>${store.activeOrders} 單製作中</strong></div>
+      </div>
+    `;
+
+    const warnings = [];
+    if (!schedule.inSchedule) {
+      warnings.push(`⏰ 目前時間（${hhmm}）非本店表定時段（${schedule.rangeText}），送出前請確認現場有營業。`);
+    }
+    if (todaySpend + dish.price > DAILY_BUDGET_REF) {
+      warnings.push(`💰 預算提醒：點完此餐後今日累計花費為 $${todaySpend + dish.price}，將超出每日參考預算 $${DAILY_BUDGET_REF}。`);
+    }
+
+    const warnEl = document.getElementById("order-confirm-warnings");
+    if (warnings.length > 0) {
+      warnEl.classList.remove("hidden");
+      warnEl.innerHTML = warnings.map((w) => `<div class="confirm-warning-item">${escapeHtml(w)}</div>`).join("");
+    } else {
+      warnEl.classList.add("hidden");
+      warnEl.innerHTML = "";
+    }
+
+    const submitBtn = document.getElementById("submit-order-confirm-btn");
+    submitBtn.disabled = false;
+    submitBtn.textContent = "✅ 確認送出訂單";
+    document.getElementById("order-confirm-modal").classList.remove("hidden");
+  }
+
+  function closeOrderConfirmModal() {
+    ui.confirmOrderDishId = null;
+    ui.isSubmittingOrder = false;
+    document.getElementById("order-confirm-modal").classList.add("hidden");
+  }
+
+  async function confirmAndSubmitOrder() {
+    if (!session || session.role !== "student" || !ui.confirmOrderDishId || ui.isSubmittingOrder) return;
+    const dishId = ui.confirmOrderDishId;
+    const dish = state.dishes.find((d) => d.id === dishId);
+    if (!dish) {
+      closeOrderConfirmModal();
+      return;
+    }
+
+    const submitBtn = document.getElementById("submit-order-confirm-btn");
+    ui.isSubmittingOrder = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "送出中...";
 
     try {
       const res = await apiRequest("/api/orders", {
@@ -635,13 +970,37 @@
           dishId
         })
       });
+      closeOrderConfirmModal();
       applyServerState(res.state);
       renderStudentPortal();
       notifyOtherTabs();
       showToast(
-        `點餐成功！${res.storeName} - ${dish.name}（約 ${res.waitMinutes} 分鐘可取餐）`,
+        `點餐成功！${res.storeName} - ${dish.name}（已送出訂單，約 ${res.waitMinutes} 分鐘可取餐）`,
         "success"
       );
+    } catch (err) {
+      ui.isSubmittingOrder = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "✅ 確認送出訂單";
+      showToast(err.message, "warning");
+    }
+  }
+
+  function placeOnlineOrder(dishId) {
+    openOrderConfirmModal(dishId);
+  }
+
+  async function confirmPickupOrder(orderId) {
+    if (!session || session.role !== "student" || !orderId) return;
+    try {
+      const res = await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/pickup`, {
+        method: "POST",
+        body: JSON.stringify({ studentId: session.studentId })
+      });
+      applyServerState(res.state);
+      renderStudentPortal();
+      notifyOtherTabs();
+      showToast(`已確認取餐：${res.order.dishName}，祝用餐愉快！`, "success");
     } catch (err) {
       showToast(err.message, "warning");
     }
@@ -1057,6 +1416,7 @@
     dayLabel.textContent = state.dayMode === "holiday" ? "假日營業模式" : "平日午餐模式";
 
     renderCafeteriaOverview();
+    renderOpenStoresPanel();
     renderLiveAlerts();
     renderTodayTracker();
     renderCategoryChips();
@@ -1152,24 +1512,61 @@
       btn.classList.toggle("active", btn.dataset.crowd === store.crowd);
     });
 
-    const pendingOrders = state.orderQueue.filter((o) => o.storeId === store.id && !o.completed);
+    const pendingOrders = state.orderQueue.filter((o) => {
+      if (o.storeId !== store.id) return false;
+      const st = o.status || (o.completed ? "ready" : "received");
+      return st !== "picked_up";
+    });
     const queueEl = document.getElementById("vendor-orders-queue");
     if (pendingOrders.length === 0) {
-      queueEl.innerHTML = `<p class="muted-text" style="text-align:center;padding:12px;">目前沒有待處理的線上點餐訂單。</p>`;
+      queueEl.innerHTML = `<p class="muted-text" style="text-align:center;padding:12px;">目前沒有待處理或待取餐的線上點餐訂單。</p>`;
     } else {
-      queueEl.innerHTML = pendingOrders
-        .map(
-          (ord) => `
-        <div class="queue-order-card">
+      const orderPriority = { received: 0, preparing: 1, ready: 2 };
+      const sortedOrders = [...pendingOrders].sort((a, b) => {
+        const sa = a.status || (a.completed ? "ready" : "received");
+        const sb = b.status || (b.completed ? "ready" : "received");
+        return (orderPriority[sa] ?? 9) - (orderPriority[sb] ?? 9);
+      });
+      queueEl.innerHTML = sortedOrders
+        .map((ord) => {
+          const st = ord.status || (ord.completed ? "ready" : "received");
+          const meta = ORDER_STATUS_META[st] || ORDER_STATUS_META.received;
+          let actionButtons = "";
+          if (st === "received") {
+            actionButtons = `
+              <button type="button" class="btn btn-accent btn-sm" data-action="order-status" data-order-id="${escapeHtml(ord.id)}" data-next-status="preparing">
+                👨‍🍳 開始製作
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="order-status" data-order-id="${escapeHtml(ord.id)}" data-next-status="ready">
+                🔔 直接出餐
+              </button>`;
+          } else if (st === "preparing") {
+            actionButtons = `
+              <button type="button" class="btn btn-primary btn-sm" data-action="order-status" data-order-id="${escapeHtml(ord.id)}" data-next-status="ready">
+                🔔 通知可取餐
+              </button>`;
+          } else if (st === "ready") {
+            actionButtons = `
+              <button type="button" class="btn btn-pickup btn-sm" data-action="order-status" data-order-id="${escapeHtml(ord.id)}" data-next-status="picked_up">
+                🎉 學生已取餐
+              </button>`;
+          }
+
+          return `
+        <div class="queue-order-card status-${escapeHtml(st)}">
           <div>
-            <strong>${escapeHtml(ord.dishName)}</strong> <span class="text-orange">($${ord.price})</span>
-            <div class="muted-text">學號：${escapeHtml(ord.studentId)} ｜ 下單時間：${escapeHtml(ord.time)}</div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${escapeHtml(ord.dishName)}</strong>
+              <span class="text-orange">($${ord.price})</span>
+              <span class="order-status-badge is-${escapeHtml(st)}">${meta.badge}</span>
+            </div>
+            <div class="muted-text">學號：${escapeHtml(ord.studentId)} ｜ 下單：${escapeHtml(ord.time)}${ord.statusTime && ord.statusTime !== ord.time ? ` ｜ 更新：${escapeHtml(ord.statusTime)}` : ""}</div>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" data-action="complete-order" data-order-id="${ord.id}">
-            ✅ 出餐完成
-          </button>
-        </div>`
-        )
+          <div class="queue-order-actions">
+            ${actionButtons}
+          </div>
+        </div>`;
+        })
         .join("");
     }
 
@@ -1245,6 +1642,22 @@
           renderWheelView();
         }
       });
+    });
+
+    document.getElementById("student-progress-pill").addEventListener("click", () => {
+      const tracker = document.querySelector(".today-tracker-bar");
+      if (tracker) {
+        tracker.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+
+    document.getElementById("student-refresh-progress-btn").addEventListener("click", async () => {
+      try {
+        await fetchAndRenderState(true);
+        showToast("已同步最新餐點進度！", "success");
+      } catch (err) {
+        showToast(err.message, "warning");
+      }
     });
 
     document.getElementById("student-daymode-toggle").addEventListener("click", async () => {
@@ -1384,6 +1797,8 @@
           toggleFavoriteStore(actionBtn.dataset.storeId);
         } else if (action === "order") {
           placeOnlineOrder(actionBtn.dataset.dishId);
+        } else if (action === "pickup-order") {
+          confirmPickupOrder(actionBtn.dataset.orderId);
         } else if (action === "open-reviews") {
           openReviewModal(actionBtn.dataset.storeId, actionBtn.dataset.dishName);
         } else if (action === "jump-store") {
@@ -1407,6 +1822,33 @@
     document.getElementById("report-cafe-filter").addEventListener("change", (e) => {
       ui.reportCafeFilter = e.target.value;
       renderWeeklyReport();
+    });
+
+    document.getElementById("toggle-show-closed-stores").addEventListener("change", (e) => {
+      ui.showClosedStoresInPanel = e.target.checked;
+      renderOpenStoresPanel();
+    });
+
+    document.getElementById("toggle-open-stores-collapse").addEventListener("click", () => {
+      ui.openStoresExpanded = !ui.openStoresExpanded;
+      renderOpenStoresPanel();
+    });
+
+    document.getElementById("close-order-confirm-btn").addEventListener("click", closeOrderConfirmModal);
+    document.getElementById("cancel-order-confirm-btn").addEventListener("click", closeOrderConfirmModal);
+    document.getElementById("submit-order-confirm-btn").addEventListener("click", confirmAndSubmitOrder);
+    document.getElementById("order-confirm-modal").addEventListener("click", (e) => {
+      if (e.target.id === "order-confirm-modal") {
+        closeOrderConfirmModal();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const confirmModal = document.getElementById("order-confirm-modal");
+        if (confirmModal && !confirmModal.classList.contains("hidden")) {
+          closeOrderConfirmModal();
+        }
+      }
     });
 
     document.getElementById("close-review-modal-btn").addEventListener("click", () => {
@@ -1595,6 +2037,24 @@
         } catch (err) {
           showToast(err.message, "warning");
         }
+      } else if (btn.dataset.action === "order-status") {
+        const nextStatus = btn.dataset.nextStatus;
+        try {
+          const res = await apiRequest(
+            `/api/vendor/orders/${encodeURIComponent(btn.dataset.orderId)}/status`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ storeId: session.storeId, status: nextStatus })
+            }
+          );
+          applyServerState(res.state);
+          renderVendorPortal();
+          notifyOtherTabs();
+          const statusLabel = ORDER_STATUS_META[nextStatus]?.label || nextStatus;
+          showToast(`訂單已更新為「${statusLabel}」：${res.order.dishName}`, "success");
+        } catch (err) {
+          showToast(err.message, "warning");
+        }
       } else if (btn.dataset.action === "complete-order") {
         try {
           const res = await apiRequest(
@@ -1645,21 +2105,21 @@
   // 跨分頁即時同步與定時更新
   if (syncChannel) {
     syncChannel.addEventListener("message", () => {
-      fetchAndRenderState().catch(() => {});
+      fetchAndRenderState(true).catch(() => {});
     });
   }
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !ui.isSpinning) {
-      fetchAndRenderState().catch(() => {});
+      fetchAndRenderState(true).catch(() => {});
     }
   });
 
   setInterval(() => {
     if (!document.hidden && session && !ui.isSpinning) {
-      fetchAndRenderState().catch(() => {});
+      fetchAndRenderState(true).catch(() => {});
     }
-  }, 10000);
+  }, 5000);
 
   // 初始化
   document.addEventListener("DOMContentLoaded", async () => {

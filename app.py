@@ -10,7 +10,7 @@ from typing import Any
 
 from flask import Flask, jsonify, render_template, request
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 import seed_data
 
@@ -19,6 +19,8 @@ STUDENT_ID_PATTERN = re.compile(r"^[ABDM]\d{8}$")
 CROWD_PENALTY = {"smooth": 0, "moderate": 3, "crowded": 6}
 VALID_STATUSES = {"open", "early_close", "closed"}
 VALID_CROWDS = {"smooth", "moderate", "crowded"}
+VALID_ORDER_STATUSES = {"received", "preparing", "ready", "picked_up"}
+ACTIVE_ORDER_STATUSES = {"received", "preparing"}
 
 db = SQLAlchemy()
 
@@ -118,11 +120,13 @@ class Order(db.Model):
     protein = db.Column(db.Integer, nullable=False, default=0)
     day_label = db.Column(db.String(16), nullable=False, default="今日")
     order_time = db.Column(db.String(16), nullable=False, default="12:00")
+    status = db.Column(db.String(24), nullable=False, default="received")
+    status_time = db.Column(db.String(16), nullable=False, default="")
     completed = db.Column(db.Boolean, nullable=False, default=False)
     is_historical = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
-    def to_queue_dict(self) -> dict[str, Any]:
+    def to_queue_dict(self, queue_ahead: int = 0, estimated_wait: int = 0) -> dict[str, Any]:
         return {
             "id": self.id,
             "storeId": self.store_id,
@@ -130,11 +134,21 @@ class Order(db.Model):
             "studentId": self.student_id,
             "price": self.price,
             "time": self.order_time,
+            "status": self.status,
+            "statusTime": self.status_time or self.order_time,
             "completed": bool(self.completed),
+            "queueAhead": queue_ahead,
+            "estimatedWaitMinutes": estimated_wait,
         }
 
-    def to_history_dict(self, store_name: str) -> dict[str, Any]:
+    def to_history_dict(
+        self,
+        store_name: str,
+        queue_ahead: int = 0,
+        estimated_wait: int = 0,
+    ) -> dict[str, Any]:
         return {
+            "id": self.id,
             "day": self.day_label,
             "storeId": self.store_id,
             "storeName": store_name,
@@ -143,6 +157,11 @@ class Order(db.Model):
             "kcal": self.kcal,
             "protein": self.protein,
             "time": self.order_time,
+            "status": self.status,
+            "statusTime": self.status_time or self.order_time,
+            "completed": bool(self.completed),
+            "queueAhead": queue_ahead,
+            "estimatedWaitMinutes": estimated_wait,
         }
 
 
@@ -204,6 +223,8 @@ def _ensure_student_history(student_id: str) -> None:
                 protein=item["protein"],
                 day_label=item["day_label"],
                 order_time="12:15",
+                status="picked_up",
+                status_time="12:15",
                 completed=True,
                 is_historical=True,
             )
@@ -225,6 +246,7 @@ def _seed_database() -> None:
         db.session.add(Review(**rev_cfg))
 
     for ord_cfg in seed_data.INITIAL_PENDING_ORDERS:
+        completed = bool(ord_cfg["completed"])
         db.session.add(
             Order(
                 id=ord_cfg["id"],
@@ -237,7 +259,9 @@ def _seed_database() -> None:
                 protein=ord_cfg["protein"],
                 day_label="今日",
                 order_time=ord_cfg["order_time"],
-                completed=bool(ord_cfg["completed"]),
+                status=ord_cfg.get("status", "ready" if completed else "received"),
+                status_time=ord_cfg.get("status_time", ord_cfg["order_time"]),
+                completed=completed,
                 is_historical=False,
             )
         )
@@ -262,9 +286,92 @@ def _reset_database() -> None:
     _seed_database()
 
 
-def _build_student_profile(student_id: str) -> dict[str, Any]:
+def _build_active_order_index(stores_by_id: dict[str, Store]) -> dict[str, list[int]]:
+    active_orders = (
+        Order.query.filter_by(is_historical=False, completed=False)
+        .order_by(Order.seq.asc())
+        .all()
+    )
+    seqs_by_store: dict[str, list[int]] = {sid: [] for sid in stores_by_id}
+    for ord_item in active_orders:
+        seqs_by_store.setdefault(ord_item.store_id, []).append(ord_item.seq)
+    return seqs_by_store
+
+
+def _calc_order_progress_metrics(
+    order: Order,
+    store: Store | None,
+    active_seqs_by_store: dict[str, list[int]],
+) -> tuple[int, int]:
+    if order.is_historical or order.completed or order.status in {"ready", "picked_up"} or not store:
+        return 0, 0
+
+    seqs = active_seqs_by_store.get(order.store_id, [])
+    walkin_offset = max(0, store.active_orders - len(seqs))
+    db_ahead = sum(1 for s in seqs if s < order.seq)
+    queue_ahead = walkin_offset + db_ahead
+
+    if order.status == "preparing":
+        est_wait = max(1, (store.base_prep_minutes + 1) // 2 + queue_ahead * 2)
+    else:
+        penalty = CROWD_PENALTY.get(store.crowd, 0)
+        est_wait = store.base_prep_minutes + (queue_ahead + 1) * 2 + penalty
+    return queue_ahead, est_wait
+
+
+def _apply_order_status(order: Order, store: Store, next_status: str, now_time: str) -> None:
+    was_active = not order.completed
+    will_be_completed = next_status in {"ready", "picked_up"}
+
+    if was_active and will_be_completed:
+        store.active_orders = max(0, store.active_orders - 1)
+    elif not was_active and not will_be_completed:
+        store.active_orders += 1
+
+    order.status = next_status
+    order.completed = will_be_completed
+    order.status_time = now_time
+
+
+def _ensure_order_columns() -> None:
+    cols = {
+        row[1]
+        for row in db.session.execute(text("PRAGMA table_info(orders)")).fetchall()
+    }
+    changed = False
+    if "status" not in cols:
+        db.session.execute(
+            text("ALTER TABLE orders ADD COLUMN status VARCHAR(24) NOT NULL DEFAULT 'received'")
+        )
+        db.session.execute(
+            text("UPDATE orders SET status = 'picked_up' WHERE is_historical = 1")
+        )
+        db.session.execute(
+            text("UPDATE orders SET status = 'ready' WHERE is_historical = 0 AND completed = 1")
+        )
+        changed = True
+    if "status_time" not in cols:
+        db.session.execute(
+            text("ALTER TABLE orders ADD COLUMN status_time VARCHAR(16) NOT NULL DEFAULT ''")
+        )
+        db.session.execute(
+            text("UPDATE orders SET status_time = order_time WHERE status_time = ''")
+        )
+        changed = True
+    if changed:
+        db.session.commit()
+
+
+def _build_student_profile(
+    student_id: str,
+    stores_by_id: dict[str, Store] | None = None,
+    active_seqs_by_store: dict[str, list[int]] | None = None,
+) -> dict[str, Any]:
     _ensure_student_history(student_id)
-    stores_map = {s.id: s.display_name for s in Store.query.all()}
+    if stores_by_id is None:
+        stores_by_id = {s.id: s for s in Store.query.all()}
+    if active_seqs_by_store is None:
+        active_seqs_by_store = _build_active_order_index(stores_by_id)
 
     favs = [
         f.store_id
@@ -275,15 +382,17 @@ def _build_student_profile(student_id: str) -> dict[str, Any]:
         .order_by(Order.is_historical.desc(), Order.seq.asc())
         .all()
     )
-    today_orders = [
-        o.to_history_dict(stores_map.get(o.store_id, o.store_id))
-        for o in all_orders
-        if not o.is_historical
-    ]
-    weekly_history = [
-        o.to_history_dict(stores_map.get(o.store_id, o.store_id))
-        for o in all_orders
-    ]
+    today_orders = []
+    weekly_history = []
+    for o in all_orders:
+        store = stores_by_id.get(o.store_id)
+        store_name = store.display_name if store else o.store_id
+        queue_ahead, est_wait = _calc_order_progress_metrics(o, store, active_seqs_by_store)
+        item = o.to_history_dict(store_name, queue_ahead=queue_ahead, estimated_wait=est_wait)
+        weekly_history.append(item)
+        if not o.is_historical:
+            today_orders.append(item)
+
     return {
         "favoriteStoreIds": favs,
         "todayOrders": today_orders,
@@ -293,6 +402,8 @@ def _build_student_profile(student_id: str) -> dict[str, Any]:
 
 def _build_state_payload(student_id: str | None = None) -> dict[str, Any]:
     stores = Store.query.order_by(Store.sort_order.asc()).all()
+    stores_by_id = {s.id: s for s in stores}
+    active_seqs_by_store = _build_active_order_index(stores_by_id)
     dishes = Dish.query.order_by(Dish.sort_order.asc(), Dish.id.asc()).all()
     reviews = Review.query.order_by(Review.seq.desc()).all()
     pending_queue = (
@@ -305,18 +416,48 @@ def _build_state_payload(student_id: str | None = None) -> dict[str, Any]:
     for rev in reviews:
         reviews_by_store.setdefault(rev.store_id, []).append(rev.to_dict())
 
+    queue_payload = []
+    for ord_item in pending_queue:
+        store = stores_by_id.get(ord_item.store_id)
+        queue_ahead, est_wait = _calc_order_progress_metrics(
+            ord_item, store, active_seqs_by_store
+        )
+        queue_payload.append(
+            ord_item.to_queue_dict(queue_ahead=queue_ahead, estimated_wait=est_wait)
+        )
+
     payload: dict[str, Any] = {
         "dayMode": _get_day_mode(),
         "stores": [s.to_dict() for s in stores],
         "dishes": [d.to_dict() for d in dishes],
         "reviews": reviews_by_store,
-        "orderQueue": [o.to_queue_dict() for o in pending_queue],
+        "orderQueue": queue_payload,
     }
 
     if student_id:
-        payload["studentProfile"] = _build_student_profile(student_id)
+        payload["studentProfile"] = _build_student_profile(
+            student_id,
+            stores_by_id=stores_by_id,
+            active_seqs_by_store=active_seqs_by_store,
+        )
 
     return payload
+
+
+def _ensure_mongkok_menu_seeded() -> None:
+    mongkok = db.session.get(Store, "mongkok")
+    if not mongkok:
+        return
+    if Dish.query.filter_by(store_id="mongkok").count() == 0:
+        for dish_cfg in seed_data.build_initial_dishes():
+            if dish_cfg["store_id"] == "mongkok":
+                db.session.add(Dish(**dish_cfg))
+        if "待補拍" in mongkok.note or "待補拍" in mongkok.hours_note:
+            mongkok.status = "open"
+            mongkok.base_prep_minutes = 5
+            mongkok.hours_note = "平日午晚餐｜香港家常菜吃好食堂（已套用校內優惠價）"
+            mongkok.note = "香港家常菜｜吃好食堂"
+        db.session.commit()
 
 
 def _is_store_open(store: Store, day_mode: str) -> bool:
@@ -357,8 +498,10 @@ def create_app(db_path: str | None = None) -> Flask:
             cursor.close()
 
         db.create_all()
+        _ensure_order_columns()
         if Store.query.count() == 0:
             _seed_database()
+        _ensure_mongkok_menu_seeded()
 
     @app.route("/")
     def index() -> str:
@@ -440,16 +583,21 @@ def create_app(db_path: str | None = None) -> Flask:
             protein=dish.protein,
             day_label="今日",
             order_time=now_time,
+            status="received",
+            status_time=now_time,
             completed=False,
             is_historical=False,
         )
         db.session.add(order)
         db.session.commit()
 
+        active_seqs = _build_active_order_index({store.id: store})
+        queue_ahead, est_wait = _calc_order_progress_metrics(order, store, active_seqs)
+
         return (
             jsonify(
                 {
-                    "order": order.to_queue_dict(),
+                    "order": order.to_queue_dict(queue_ahead=queue_ahead, estimated_wait=est_wait),
                     "storeName": store.display_name,
                     "waitMinutes": _calc_wait_minutes(store),
                     "state": _build_state_payload(student_id),
@@ -457,6 +605,27 @@ def create_app(db_path: str | None = None) -> Flask:
             ),
             201,
         )
+
+    @app.route("/api/orders/<order_id>/pickup", methods=["POST"])
+    def api_student_pickup_order(order_id: str) -> Any:
+        data = request.get_json(silent=True) or {}
+        student_id = str(data.get("studentId") or "").strip().upper()
+        if not STUDENT_ID_PATTERN.match(student_id):
+            return jsonify({"error": "無效的學生學號"}), 400
+
+        order = Order.query.filter_by(id=order_id, student_id=student_id, is_historical=False).first()
+        if not order:
+            return jsonify({"error": "找不到指定訂單"}), 404
+
+        if order.status in ACTIVE_ORDER_STATUSES:
+            return jsonify({"error": "餐點尚在準備中，待店家通知可取餐後再確認取餐。"}), 400
+
+        store = db.session.get(Store, order.store_id)
+        if order.status != "picked_up" and store:
+            _apply_order_status(order, store, "picked_up", datetime.now().strftime("%H:%M"))
+            db.session.commit()
+
+        return jsonify({"order": order.to_queue_dict(), "state": _build_state_payload(student_id)}), 200
 
     @app.route("/api/favorites/toggle", methods=["POST"])
     def api_toggle_favorite() -> Any:
@@ -545,18 +714,47 @@ def create_app(db_path: str | None = None) -> Flask:
         db.session.commit()
         return jsonify({"store": store.to_dict(), "state": _build_state_payload()}), 200
 
+    @app.route("/api/vendor/orders/<order_id>/status", methods=["PATCH"])
+    def api_vendor_update_order_status(order_id: str) -> Any:
+        data = request.get_json(silent=True) or {}
+        store_id = str(data.get("storeId") or "").strip()
+        next_status = str(data.get("status") or "").strip()
+
+        if next_status not in VALID_ORDER_STATUSES:
+            return jsonify({"error": "無效的餐點進度狀態"}), 400
+
+        store = db.session.get(Store, store_id)
+        order = Order.query.filter_by(id=order_id, store_id=store_id, is_historical=False).first()
+        if not store or not order:
+            return jsonify({"error": "找不到指定訂單"}), 404
+
+        now_time = datetime.now().strftime("%H:%M")
+        _apply_order_status(order, store, next_status, now_time)
+        db.session.commit()
+
+        active_seqs = _build_active_order_index({store.id: store})
+        queue_ahead, est_wait = _calc_order_progress_metrics(order, store, active_seqs)
+        return (
+            jsonify(
+                {
+                    "order": order.to_queue_dict(queue_ahead=queue_ahead, estimated_wait=est_wait),
+                    "state": _build_state_payload(),
+                }
+            ),
+            200,
+        )
+
     @app.route("/api/vendor/orders/<order_id>/complete", methods=["POST"])
     def api_vendor_complete_order(order_id: str) -> Any:
         data = request.get_json(silent=True) or {}
         store_id = str(data.get("storeId") or "").strip()
         store = db.session.get(Store, store_id)
-        order = Order.query.filter_by(id=order_id, store_id=store_id).first()
+        order = Order.query.filter_by(id=order_id, store_id=store_id, is_historical=False).first()
         if not store or not order:
             return jsonify({"error": "找不到指定訂單"}), 404
 
-        if not order.completed:
-            order.completed = True
-            store.active_orders = max(0, store.active_orders - 1)
+        if order.status in ACTIVE_ORDER_STATUSES or not order.completed:
+            _apply_order_status(order, store, "ready", datetime.now().strftime("%H:%M"))
             db.session.commit()
 
         return jsonify({"order": order.to_queue_dict(), "state": _build_state_payload()}), 200
@@ -569,8 +767,9 @@ def create_app(db_path: str | None = None) -> Flask:
         if not store:
             return jsonify({"error": "找不到指定店家"}), 404
 
+        now_time = datetime.now().strftime("%H:%M")
         Order.query.filter_by(store_id=store_id, is_historical=False, completed=False).update(
-            {"completed": True}
+            {"completed": True, "status": "ready", "status_time": now_time}
         )
         store.active_orders = 0
         db.session.commit()

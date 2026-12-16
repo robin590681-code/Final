@@ -146,6 +146,9 @@
           </div>
         </div>
         <div class="header-controls">
+          <button type="button" id="student-progress-pill" class="progress-jump-pill hidden" title="查看我的餐點即時進度">
+            🛎️ <span id="student-progress-pill-text">餐點進度</span>
+          </button>
           <button type="button" id="student-daymode-toggle" class="daymode-chip" title="切換平日／假日檢視情境">
             📅 <span id="student-daymode-label">平日午餐模式</span>
           </button>
@@ -198,6 +201,28 @@
         </div>
       </section>
 
+      <!-- 常駐上方 1.5：目前時段營業店家一覽 -->
+      <section id="open-stores-panel" class="card open-stores-panel" aria-label="目前時段營業店家一覽">
+        <div class="open-stores-header">
+          <div>
+            <div class="open-stores-title-row">
+              <h3>🕒 目前時段營業店家一覽</h3>
+              <span id="current-period-badge" class="period-badge">目前時段</span>
+              <span id="open-stores-total-badge" class="tracker-count">營業中 0 / 18 間</span>
+            </div>
+            <p class="muted-text" id="open-stores-subtitle">點擊任一營業店家可立即篩選該店菜單；含店家即時開關與表定時段提醒。</p>
+          </div>
+          <div class="open-stores-controls">
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-show-closed-stores" checked />
+              <span>顯示休息中店家</span>
+            </label>
+            <button type="button" id="toggle-open-stores-collapse" class="btn btn-ghost btn-sm">收合</button>
+          </div>
+        </div>
+        <div id="open-stores-body" class="open-stores-grid"></div>
+      </section>
+
       <!-- 常駐上方 2：即時警示橫幅（提早休息／餐點售完） -->
       <section id="live-alerts-banner" class="live-alerts-banner hidden" aria-live="polite"></section>
 
@@ -220,7 +245,16 @@
           </div>
           <span id="today-budget-label" class="tracker-progress-label">今日預算參考 $150（剩餘 $150）</span>
         </div>
-        <div id="today-orders-chips" class="today-orders-chips"></div>
+        <div id="today-orders-progress-wrap" class="order-progress-section">
+          <div class="order-progress-head">
+            <span class="order-progress-title">🍽️ 即時餐點進度追蹤</span>
+            <button type="button" id="student-refresh-progress-btn" class="mini-pill-btn" title="立即向後端確認最新製作進度">
+              🔄 更新進度
+            </button>
+          </div>
+          <div id="today-orders-progress" class="order-progress-list"></div>
+          <div id="today-orders-chips" class="today-orders-chips"></div>
+        </div>
       </section>
 
       <!-- ====== 分頁一：🔍 智慧找餐 ====== -->
@@ -522,7 +556,10 @@
 
           <section class="card vendor-panel">
             <div class="panel-head-row">
-              <h3>🧾 線上點餐即時佇列</h3>
+              <div>
+                <h3>🧾 線上點餐即時佇列</h3>
+                <p class="muted-text">依序更新「開始製作 → 通知可取餐 → 學生已取餐」，學生端進度條將即時同步。</p>
+              </div>
               <button type="button" id="vendor-complete-all-btn" class="btn btn-outline btn-sm">
                 ✅ 全部出餐完成
               </button>
@@ -618,6 +655,28 @@
         </form>
 
         <div id="modal-reviews-list" class="modal-reviews-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 5. 點餐二次確認彈窗 ==================== -->
+  <div id="order-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="order-confirm-title">
+    <div class="modal-card order-confirm-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="order-confirm-title">🛒 確認送出點餐？</h3>
+          <p class="muted-text">請再次核對餐點與取餐預估時間，避免誤觸送出訂單。</p>
+        </div>
+        <button type="button" id="close-order-confirm-btn" class="modal-close-btn" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="order-confirm-body" class="confirm-dish-box"></div>
+        <div id="order-confirm-warnings" class="confirm-warnings-stack hidden"></div>
+        <div class="modal-actions-row">
+          <button type="button" id="cancel-order-confirm-btn" class="btn btn-ghost">取消（再想想）</button>
+          <button type="button" id="submit-order-confirm-btn" class="btn btn-accent">✅ 確認送出訂單</button>
+        </div>
       </div>
     </div>
   </div>

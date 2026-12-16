@@ -474,6 +474,33 @@ body {
   color: #0f172a;
 }
 
+.progress-jump-pill {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.progress-jump-pill:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.progress-jump-pill.is-ready {
+  background: var(--green-600);
+  border-color: #bbf7d0;
+  color: #fff;
+  animation: pulseReady 1.8s infinite;
+}
+
+@keyframes pulseReady {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+  50% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0); }
+}
+
 /* 四大子分頁 */
 .subnav-tabs {
   max-width: 1200px;
@@ -688,6 +715,220 @@ body {
   border: 1px solid var(--blue-100);
   padding: 3px 9px;
   border-radius: 999px;
+}
+
+.order-progress-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.order-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.order-progress-title {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--blue-900);
+}
+
+.order-progress-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 10px;
+}
+
+.order-progress-empty {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  background: var(--gray-50);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  grid-column: 1 / -1;
+}
+
+.order-progress-card {
+  background: var(--gray-50);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.order-progress-card.status-received {
+  border-color: #bfdbfe;
+  background: #f8fbff;
+}
+
+.order-progress-card.status-preparing {
+  border-color: #fed7aa;
+  background: #fffaf5;
+}
+
+.order-progress-card.status-ready {
+  border-color: #4ade80;
+  background: #f0fdf4;
+  box-shadow: 0 4px 14px rgba(22, 163, 74, 0.14);
+}
+
+.order-progress-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.order-progress-dish {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--blue-900);
+  line-height: 1.3;
+}
+
+.order-progress-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.order-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.order-status-badge.is-received { background: var(--blue-100); color: var(--blue-800); }
+.order-status-badge.is-preparing { background: var(--orange-100); color: var(--orange-600); }
+.order-status-badge.is-ready { background: var(--green-100); color: var(--green-600); }
+.order-status-badge.is-picked_up { background: var(--gray-200); color: var(--gray-600); }
+
+.order-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  align-items: start;
+}
+
+.order-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.order-step::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: -50%;
+  width: 100%;
+  height: 3px;
+  background: var(--gray-200);
+  z-index: 0;
+}
+
+.order-step:first-child::before {
+  display: none;
+}
+
+.order-step.is-done::before,
+.order-step.is-current::before {
+  background: var(--blue-600);
+}
+
+.order-progress-card.status-ready .order-step.is-done::before,
+.order-progress-card.status-ready .order-step.is-current::before {
+  background: var(--green-600);
+}
+
+.order-step-dot {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--gray-200);
+  color: var(--gray-500);
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
+
+.order-step.is-done .order-step-dot {
+  background: var(--blue-600);
+  border-color: var(--blue-600);
+  color: #fff;
+}
+
+.order-step.is-current .order-step-dot {
+  background: var(--orange-500);
+  border-color: var(--orange-500);
+  color: #fff;
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.22);
+}
+
+.order-progress-card.status-ready .order-step.is-done .order-step-dot,
+.order-progress-card.status-ready .order-step.is-current .order-step-dot {
+  background: var(--green-600);
+  border-color: var(--green-600);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.22);
+}
+
+.order-step-label {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--gray-500);
+  line-height: 1.2;
+}
+
+.order-step.is-done .order-step-label,
+.order-step.is-current .order-step-label {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.order-progress-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.order-progress-footer strong {
+  color: var(--blue-900);
+}
+
+.btn-pickup {
+  background: var(--green-600);
+  color: #fff;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+.btn-pickup:hover:not(:disabled) {
+  background: #15803d;
 }
 
 .tab-panel { display: none; }
@@ -1484,6 +1725,24 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.queue-order-card.status-preparing {
+  border-color: #fdba74;
+  background: #fffaf5;
+}
+
+.queue-order-card.status-ready {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.queue-order-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .vendor-menu-search input {
@@ -1662,10 +1921,214 @@ body {
   font-size: 0.83rem;
 }
 
+/* ==================== 目前時段營業店家一覽 ==================== */
+.open-stores-panel {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+.open-stores-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.open-stores-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.open-stores-title-row h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--blue-900);
+}
+
+.period-badge {
+  background: var(--orange-100);
+  color: var(--orange-600);
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.open-stores-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.open-stores-grid {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.open-stores-col {
+  background: var(--gray-50);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.open-stores-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--blue-900);
+}
+
+.open-stores-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.store-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: #fff;
+  font-family: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.store-status-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+  border-color: var(--blue-600);
+}
+
+.store-status-chip.is-open {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #14532d;
+}
+
+.store-status-chip.is-open.is-offhours {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #78350f;
+}
+
+.store-status-chip.is-early-close {
+  border-color: #fde047;
+  background: #fefce8;
+  color: #854d0e;
+}
+
+.store-status-chip.is-closed {
+  border-color: var(--gray-200);
+  background: var(--gray-100);
+  color: var(--gray-500);
+}
+
+.store-chip-meta {
+  font-size: 0.72rem;
+  opacity: 0.86;
+}
+
+.store-chip-tag {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.15);
+  color: #b45309;
+}
+
+/* ==================== 點餐二次確認彈窗 ==================== */
+.order-confirm-card {
+  width: min(460px, 100%);
+}
+
+.confirm-dish-box {
+  background: var(--gray-50);
+  border: 1.5px solid var(--blue-100);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirm-store-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.confirm-dish-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 900;
+  color: var(--blue-900);
+}
+
+.confirm-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 0.85rem;
+}
+
+.confirm-warnings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-warning-item {
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  border-left: 4px solid var(--orange-500);
+  color: #9a3412;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.modal-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* ==================== 響應式調整 ==================== */
 @media (max-width: 900px) {
   .login-cards-grid,
   .overview-strip,
+  .open-stores-grid,
   .filter-grid,
   .wheel-layout,
   .report-main-grid,

@@ -72,6 +72,14 @@ class SmartLunchTestCase(unittest.TestCase):
         self.assertEqual(tianjin_dishes["無糖豆漿（單點）"]["price"], 25)
         self.assertEqual(tianjin_dishes["奶茶（單點）"]["price"], 25)
 
+        # 旺角一號：補齊實拍菜單（12 項）
+        mongkok_dishes = {d["name"]: d for d in dishes if d["storeId"] == "mongkok"}
+        self.assertEqual(len(mongkok_dishes), 12)
+        self.assertEqual(mongkok_dishes["1號：招牌香煎冬菇肉餅飯"]["price"], 100)
+        self.assertEqual(mongkok_dishes["9號：菜飯"]["price"], 60)
+        self.assertTrue(mongkok_dishes["9號：菜飯"]["vegetarian"])
+        self.assertEqual(mongkok_dishes["12號：超豪華招牌飯"]["price"], 150)
+
     def test_auth_validation(self) -> None:
         bad_stu = self.client.post("/api/auth/student", json={"studentId": "12345"})
         self.assertEqual(bad_stu.status_code, 400)
@@ -98,17 +106,63 @@ class SmartLunchTestCase(unittest.TestCase):
         )
         xiao_store_before = next(s for s in state["stores"] if s["id"] == "xiaohanjia")
 
-        # 學生下單
+        # 學生下單（初始進度為 received）
         ord_res = self.client.post(
             "/api/orders",
             json={"studentId": "B11404129", "dishId": xiao_dish["id"]},
         )
         self.assertEqual(ord_res.status_code, 201)
         ord_data = ord_res.get_json()
+        order_id = ord_data["order"]["id"]
+        self.assertEqual(ord_data["order"]["status"], "received")
+        self.assertFalse(ord_data["order"]["completed"])
+        self.assertGreater(ord_data["order"]["estimatedWaitMinutes"], 0)
         xiao_after = next(s for s in ord_data["state"]["stores"] if s["id"] == "xiaohanjia")
         self.assertEqual(xiao_after["activeOrders"], xiao_store_before["activeOrders"] + 1)
         self.assertEqual(xiao_after["weeklySales"], xiao_store_before["weeklySales"] + 1)
         self.assertEqual(len(ord_data["state"]["studentProfile"]["todayOrders"]), 1)
+        self.assertEqual(ord_data["state"]["studentProfile"]["todayOrders"][0]["status"], "received")
+
+        # 尚未備妥前學生不可直接確認取餐
+        early_pickup = self.client.post(
+            f"/api/orders/{order_id}/pickup",
+            json={"studentId": "B11404129"},
+        )
+        self.assertEqual(early_pickup.status_code, 400)
+
+        # 店家更新進度：received -> preparing（仍佔用 activeOrders）
+        prep_res = self.client.patch(
+            f"/api/vendor/orders/{order_id}/status",
+            json={"storeId": "xiaohanjia", "status": "preparing"},
+        )
+        self.assertEqual(prep_res.status_code, 200)
+        self.assertEqual(prep_res.get_json()["order"]["status"], "preparing")
+        self.assertFalse(prep_res.get_json()["order"]["completed"])
+        xiao_prep = next(s for s in prep_res.get_json()["state"]["stores"] if s["id"] == "xiaohanjia")
+        self.assertEqual(xiao_prep["activeOrders"], xiao_store_before["activeOrders"] + 1)
+
+        # 店家更新進度：preparing -> ready（可取餐，activeOrders 減 1）
+        ready_res = self.client.patch(
+            f"/api/vendor/orders/{order_id}/status",
+            json={"storeId": "xiaohanjia", "status": "ready"},
+        )
+        self.assertEqual(ready_res.status_code, 200)
+        self.assertEqual(ready_res.get_json()["order"]["status"], "ready")
+        self.assertTrue(ready_res.get_json()["order"]["completed"])
+        xiao_ready = next(s for s in ready_res.get_json()["state"]["stores"] if s["id"] == "xiaohanjia")
+        self.assertEqual(xiao_ready["activeOrders"], xiao_store_before["activeOrders"])
+
+        # 學生確認已取餐：ready -> picked_up
+        pickup_res = self.client.post(
+            f"/api/orders/{order_id}/pickup",
+            json={"studentId": "B11404129"},
+        )
+        self.assertEqual(pickup_res.status_code, 200)
+        self.assertEqual(pickup_res.get_json()["order"]["status"], "picked_up")
+        self.assertEqual(
+            pickup_res.get_json()["state"]["studentProfile"]["todayOrders"][0]["status"],
+            "picked_up",
+        )
 
         # 收藏切換
         fav_res = self.client.post(
